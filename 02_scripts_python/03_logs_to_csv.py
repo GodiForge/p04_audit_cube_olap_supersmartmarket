@@ -1,66 +1,56 @@
-import sys
+import argparse
 from pathlib import Path
 import pandas as pd
 
-if sys.platform.startswith('win'):
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+from etl_utils import clean_mixed_text, configure_utf8_stdout, find_source_file, to_excel_serial_int
 
-print("🚀 Démarrage du nettoyage des LOGS (Dossier C:\\temp\\p4_output_csv)...")
 
-# Définition de l'emplacement de sortie vers C:\temp\p4_output_csv
-OUTPUT_DIR = Path(r"C:\temp\p4_output_csv")
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+def main() -> None:
+    """Nettoie le fichier Excel des logs et exporte logs.csv compatible avec PostgreSQL."""
+    configure_utf8_stdout()
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parent
+    parser = argparse.ArgumentParser(description="Nettoyage des logs système vers logs.csv pour PostgreSQL.")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path(r"C:\temp\p4_output_csv"),
+        help=r"Dossier de sortie du fichier logs.csv (par défaut : C:\temp\p4_output_csv)",
+    )
+    args = parser.parse_args()
 
-# 1. Recherche automatique du fichier Logs
-fichiers_logs = list(PROJECT_ROOT.rglob("*Logs*.xlsx"))
-if not fichiers_logs:
-    print("❌ Fichier Logs introuvable. Vérifiez qu'il contient 'Logs' dans son nom.")
-    sys.exit(1)
+    output_dir: Path = args.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-path_logs = fichiers_logs[0]
-print(f"📥 Chargement du fichier : {path_logs.name}")
+    print(f"🚀 Démarrage du nettoyage des LOGS (Dossier {output_dir})...")
 
-# Lecture de l'Excel
-df_logs = pd.read_excel(path_logs)
-df_logs.columns = df_logs.columns.str.strip()
+    script_dir = Path(__file__).resolve().parent
+    project_root = script_dir.parent
 
-# 2. Fonction de conversion des dates Excel
-def parse_dates_excel(series):
-    numeric_dates = pd.to_numeric(series, errors='coerce')
-    mask_excel = numeric_dates.notna() & (numeric_dates > 20000)
-    result = pd.Series(index=series.index, dtype=object)
-    
-    result[mask_excel] = pd.to_datetime(numeric_dates[mask_excel], unit='D', origin='1899-12-30').dt.strftime("%Y-%m-%d")
-    result[~mask_excel] = pd.to_datetime(series[~mask_excel], errors='coerce').dt.strftime("%Y-%m-%d")
-    return result
+    path_logs = find_source_file(project_root, "*Logs*.xlsx")
+    print(f"📥 Chargement du fichier : {path_logs.name}")
 
-# 3. Application du traitement
-print("⚙️ Conversion des dates et renommage...")
-df_logs["date"] = parse_dates_excel(df_logs["date"])
+    df_logs = pd.read_excel(path_logs)
+    df_logs.columns = df_logs.columns.str.strip()
 
-# Renommage des colonnes pour correspondre EXACTEMENT à la table SQL
-df_logs.rename(columns={
-    "date": "date_log",
-    "table_insert": "table_cible",
-    "champs": "champs_modifie",
-    "detail": "detail_valeur"
-}, inplace=True)
+    # Suppression automatique de toute colonne "Unnamed" (comme Unnamed: 7)
+    df_logs = df_logs.loc[:, ~df_logs.columns.str.contains("^Unnamed")].copy()
 
-# Nettoyage des espaces superflus sur les actions
-df_logs["action"] = df_logs["action"].astype(str).str.strip()
+    print("⚙️ Normalisation des dates, types et colonnes...")
+    df_logs["date"] = to_excel_serial_int(df_logs["date"])
+    df_logs["action"] = df_logs["action"].where(
+        df_logs["action"].isna(), df_logs["action"].astype(str).str.strip()
+    )
+    df_logs["id_ligne"] = df_logs["id_ligne"].map(clean_mixed_text)
+    df_logs["detail"] = df_logs["detail"].map(clean_mixed_text)
 
-# ⚠️ Suppression automatique de toute colonne "Unnamed" (comme Unnamed: 7)
-df_logs = df_logs.loc[:, ~df_logs.columns.str.contains('^Unnamed')]
+    # Ordre exact attendu par COPY logs (id_user, "date", action, table_insert, id_ligne, champs, detail)
+    df_logs = df_logs[["id_user", "date", "action", "table_insert", "id_ligne", "champs", "detail"]]
 
-# 4. Exportation en UTF-8 pur (sans BOM) nommé logs.csv
-fichier_sortie = OUTPUT_DIR / "logs.csv"
-df_logs.to_csv(fichier_sortie, index=False, encoding="utf-8", sep=",")
+    fichier_sortie = output_dir / "logs.csv"
+    df_logs.to_csv(fichier_sortie, index=False, encoding="utf-8", sep=",")
 
-print(f"\n✅ Terminé ! Le fichier propre est prêt ici : {fichier_sortie}")
+    print(f"\n✅ Terminé ! {len(df_logs)} lignes exportées dans : {fichier_sortie}")
 
+
+if __name__ == "__main__":
+    main()

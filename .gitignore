@@ -3,7 +3,7 @@
 05_livrables/
 
 # Fichiers CSV générés par les scripts ETL
-output_csv/
+output_csv*/
 *.csv
 
 # Environnements Python & caches

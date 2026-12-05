@@ -10,32 +10,42 @@ ALTER COLUMN employe SET NOT NULL;
 ALTER TABLE ventes
 ADD COLUMN IF NOT EXISTS prix_unitaire NUMERIC(10,2);
 
--- Reprise de l'historique existant avec les prix actuels
+-- Reprise de l'historique existant uniquement pour les lignes non encore figées
 UPDATE ventes v
 SET prix_unitaire = p.prix
 FROM produits p
-WHERE v.ean = p.ean;
+WHERE v.ean = p.ean
+  AND v.prix_unitaire IS NULL;
+
+ALTER TABLE ventes
+ALTER COLUMN prix_unitaire SET NOT NULL;
 
 -- =====================================================================
 -- 3. Automatisation : fonction PL/pgSQL et Trigger trg_figer_prix
--- Fige le prix unitaire dès l'insertion d'une nouvelle vente
+-- Fige le prix unitaire à l'insertion et protège les mises à jour
 -- =====================================================================
+DROP FUNCTION IF EXISTS set_prix_unitaire();
+
 CREATE OR REPLACE FUNCTION set_prix_vente()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- Va chercher le prix actuel dans la table "produits" pour cet EAN
-    SELECT prix INTO NEW.prix_unitaire
-    FROM produits
-    WHERE ean = NEW.ean;
+    -- À l'insertion ou lors d'un changement de produit (EAN), fige le prix catalogue courant
+    IF TG_OP = 'INSERT' OR NEW.ean IS DISTINCT FROM OLD.ean THEN
+        SELECT prix INTO NEW.prix_unitaire
+        FROM produits
+        WHERE ean = NEW.ean;
+    ELSIF NEW.prix_unitaire IS NULL THEN
+        -- Empêche d'effacer accidentellement un prix déjà figé lors d'un UPDATE
+        NEW.prix_unitaire := OLD.prix_unitaire;
+    END IF;
 
-    RETURN NEW; -- Insère la ligne avec le prix trouvé
+    RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_figer_prix ON ventes;
 
 CREATE TRIGGER trg_figer_prix
-BEFORE INSERT ON ventes
+BEFORE INSERT OR UPDATE OF ean, prix_unitaire ON ventes
 FOR EACH ROW
 EXECUTE FUNCTION set_prix_vente();
-

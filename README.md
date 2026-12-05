@@ -233,6 +233,7 @@ p4_audit_cube_olap_supersmartmarket/
 │   ├── 02_Extraction_cube_OLAP_14_aout_2024.xlsx
 │   └── 03_Logs_systeme.xlsx
 ├── 02_scripts_python/
+│   ├── etl_utils.py
 │   ├── 01_cube_olap_to_csv_minimaliste.py
 │   ├── 02_cube_olap_to_csv_complet.py
 │   └── 03_logs_to_csv.py
@@ -271,6 +272,8 @@ pg_restore -U postgres -d supersmartmarket --no-owner --no-privileges 03_scripts
 ```
 
 > Sous **DBeaver** : créer la base `supersmartmarket`, faire clic droit sur la base → *Tools → Restore*, puis sélectionner `03_scripts_sql/09_dump_supersmartmarket_final.sql`.
+>
+> **Note :** Si vous restaurez le dump d'origine ci-dessus, réexécutez ensuite [03_enrichissement_calendrier_date_fr.sql](./03_scripts_sql/03_enrichissement_calendrier_date_fr.sql), [07_securisation_schema_et_trigger.sql](./03_scripts_sql/07_securisation_schema_et_trigger.sql) et [08_vues_reporting_et_audit.sql](./03_scripts_sql/08_vues_reporting_et_audit.sql) afin d'appliquer les correctifs sur `calendrier.jour`, `trg_figer_prix` (`INSERT OR UPDATE`) et `vue_analyse_ventes` (`v.prix_unitaire`).
 
 ---
 
@@ -290,20 +293,20 @@ pip install -r requirements.txt
 
 #### Étape 2 — Générer les CSV depuis les fichiers Excel sources
 
-Exécuter les scripts Python dans l'ordre suivant :
+Exécuter les scripts Python suivants pour générer les CSV complets prêts pour l'import PostgreSQL dans `C:/temp/p4_output_csv/` (UTF-8 sans BOM) :
 
 ```bash
-# 1. Export minimaliste du cube OLAP vers C:/temp/p4_output_csv/ (POC initial)
-python 02_scripts_python/01_cube_olap_to_csv_minimaliste.py
-
-# 2. Export complet de toutes les colonnes du cube OLAP vers ./output_csv/
+# 1. Export complet du cube OLAP vers C:/temp/p4_output_csv/ (aligné sur les scripts SQL 01-02)
 python 02_scripts_python/02_cube_olap_to_csv_complet.py
 
-# 3. Nettoyage des logs système (suppression des colonnes Unnamed et BOM) vers C:/temp/p4_output_csv/logs.csv
+# 2. Nettoyage des logs système vers C:/temp/p4_output_csv/logs.csv (aligné sur le script SQL 05)
 python 02_scripts_python/03_logs_to_csv.py
+
+# (Optionnel — POC initial V1) Export minimaliste vers ./output_csv_minimaliste/ :
+# python 02_scripts_python/01_cube_olap_to_csv_minimaliste.py
 ```
 
-> **Note technique :** Les scripts SQL `01` à `05` ci-dessous s'appuient sur le schéma complet où les colonnes dates de jointure (`calendrier."date"`, `employes.date_debut`, `ventes.date_achat`, `logs."date"`) conservent la clé numérique Excel (`INTEGER`, ex. `45518` pour le `14/08/2024`), telle que présente dans [09_dump_supersmartmarket_final.sql](./03_scripts_sql/09_dump_supersmartmarket_final.sql). Les scripts Python `01`, `02` et `03` convertissent ces dates au format `YYYY-MM-DD` (et renomment les colonnes dans `03_logs_to_csv.py`). Pour rejouer directement les `COPY` avec des clés entières `INTEGER`, utiliser l'Option A (`pg_restore`) ou exporter les onglets avec leurs clés numériques brutes dans `C:/temp/p4_output_csv/`.
+> **Note technique :** Les scripts `02_cube_olap_to_csv_complet.py` et `03_logs_to_csv.py` conservent les clés temporelles numériques Excel (`INTEGER`, ex. `45518` pour le `14/08/2024`) sur `calendrier."date"`, `employes.date_debut`, `ventes.date_achat` et `logs."date"`, tout en reconstruisant les vraies dates `YYYY-MM-DD` sur `calendrier.jour` et `clients.date_inscription`. Ils acceptent également l'option `--output-dir <dossier>` pour personnaliser l'emplacement de sortie.
 
 #### Étape 3 — Initialiser la base PostgreSQL et charger le modèle en étoile
 
@@ -338,7 +341,7 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 
 ### 7.1 Validation de l'anomalie BI ([04_requetes_validation_bi.sql](./03_scripts_sql/04_requetes_validation_bi.sql))
 
-#### 1) Chiffre d'affaires total du 14 août 2024 (Slide 7)
+#### 1) Chiffre d'affaires total du 14 août 2024
 
 | `chiffre_affaires_14_aout` |
 | :---: |
@@ -346,7 +349,7 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 
 - Le recalcul SQL confirme exactement les **284 243,88 €** affichés dans Power BI (écart de **+9 057,29 €** par rapport aux **275 186,59 €** initiaux). La piste d'un bug visuel Power BI est écartée.
 
-#### 2) Top 10 des clients par chiffre d'affaires (Slide 8)
+#### 2) Top 10 des clients par chiffre d'affaires
 
 | `customer_id` | `chiffre_affaires_total` |
 | :--- | :---: |
@@ -363,7 +366,7 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 
 - Les jointures du modèle en étoile (`ventes` ↔ `produits` ↔ `clients`) s'exécutent sans erreur et valident la cohérence structurelle de la base.
 
-#### 3) Chiffre d'affaires encaissé par employé (Slide 9 — extrait affiché en présentation)
+#### 3) Chiffre d'affaires encaissé par employé (extrait Top 11)
 
 | `nom_employe` | `chiffre_affaires_encaisse` | `part_pourcentage` |
 | :--- | :---: | :---: |
@@ -383,7 +386,7 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 
 ### 7.2 Audit des logs et cause racine ([06_requetes_audit_logs.sql](./03_scripts_sql/06_requetes_audit_logs.sql))
 
-#### 1) Panorama global des modifications (Slide 11 — Partie 1)
+#### 1) Panorama global des modifications
 
 | `action` | `table_cible` | `date_log` | `nombre_de_modifications` |
 | :--- | :--- | :--- | :---: |
@@ -394,7 +397,7 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 | `UPDATE` | `Employé` | 2024-08-14 | 7 |
 | `DELETE` | `Employé` | 2024-08-14 | 2 |
 
-#### 2) Croisement logs d'insertion vs dates réelles des tickets (Slide 11 — Partie 1)
+#### 2) Croisement logs d'insertion vs dates réelles des tickets
 
 | `action` | `table_cible` | `date_insertion_logs` | `date_vente` | `nombre_de_ventes` | `montant_total` |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -403,7 +406,7 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 
 - `39 998 + 1 379 = 41 377` ventes et `275 186,59 + 9 057,29 = 284 243,88 €` : l'écart de **9 057,29 €** est expliqué au centime près par ce lot de rattrapage inséré le 15 août.
 
-#### 3) Identification du compte responsable des insertions (Slide 12 — Partie 2)
+#### 3) Identification du compte responsable des insertions
 
 | `identifiant_connexion` | `nom_employe` | `date_action` | `nombre_de_ventes_inserees` |
 | :--- | :---: | :---: | :---: |
@@ -414,14 +417,14 @@ psql -U postgres -d supersmartmarket -f 03_scripts_sql/08_vues_reporting_et_audi
 
 ### 7.3 Vérification des vues déployées ([08_vues_reporting_et_audit.sql](./03_scripts_sql/08_vues_reporting_et_audit.sql))
 
-#### Contrôle de complétude via `vue_audit_completude` (Slide 16)
+#### Contrôle de complétude via `vue_audit_completude`
 
 | `date_analyse` | `total_insertions_logs` | `total_ventes_en_base` | `ecart_lignes` |
 | :---: | :---: | :---: | :---: |
 | 15/08/2024 | 1 379 | 0 | **1 379** |
 | 14/08/2024 | 39 998 | 41 377 | **-1 379** |
 
-#### Aperçu de la vue unifiée `vue_analyse_ventes` (Slide 15 — 5 premières lignes)
+#### Aperçu de la vue unifiée `vue_analyse_ventes` (5 premières lignes)
 
 | `identifiant_vente` | `date_achat` | `mois` | `libelle_produit` | `rayon` | `client` | `vendeur` | `montant_vente` |
 | :--- | :---: | :--- | :--- | :--- | :--- | :--- | :---: |
@@ -468,21 +471,21 @@ Implémentées dans [07_securisation_schema_et_trigger.sql](./03_scripts_sql/07_
 | Priorité | Recommandation | Implémentation technique | Bénéfice attendu |
 | :--- | :--- | :--- | :--- |
 | **Priorité absolue** | **1. Contrôle continu de la complétude** | Vue SQL `vue_audit_completude` | Compare chaque jour `logs` vs `ventes` ; alerte immédiate si `ecart_lignes <> 0`. |
-| **Priorité absolue** | **2. Sécurisation de l'historique financier** | Colonne `ventes.prix_unitaire` + Trigger `trg_figer_prix` (`set_prix_vente()`) | Fige automatiquement le prix catalogue dès chaque `INSERT` dans `ventes`. |
+| **Priorité absolue** | **2. Sécurisation de l'historique financier** | Colonne `ventes.prix_unitaire` (`NOT NULL`) + Trigger `trg_figer_prix` (`set_prix_vente()`) | Fige automatiquement le prix catalogue à chaque `INSERT` et protège les `UPDATE` dans `ventes`. |
 | **Priorité haute** | **3. Sécurisation du référentiel employé** | `ALTER TABLE employes ALTER COLUMN employe SET NOT NULL;` | Interdit la création de comptes anonymes ou orphelins non identifiés. |
-| **Priorité haute** | **4. Simplification de la DataViz** | Vue dénormalisée `vue_analyse_ventes` | Met à plat le modèle en étoile pour brancher Power BI sans jointures complexes. |
+| **Priorité haute** | **4. Simplification de la DataViz** | Vue dénormalisée `vue_analyse_ventes` | Met à plat le modèle en étoile pour Power BI en exposant le `prix_unitaire` figé. |
 
-### Points de vigilance et priorité stratégique (Slide 17)
+### Points de vigilance et priorité stratégique
 
 - **Passivité des vues :** `vue_analyse_ventes` simplifie la lecture mais ne corrige pas les retards d'alimentation à la source (d'où la nécessité de `vue_audit_completude`).
-- **Coût du Trigger en écriture :** un trigger `BEFORE INSERT` ajoute une sollicitation CPU/I/O à chaque insertion et nécessite une documentation rigoureuse (si le trigger échoue, l'insertion est bloquée).
+- **Coût du Trigger en écriture :** un trigger `BEFORE INSERT OR UPDATE` ajoute une sollicitation CPU/I/O à chaque écriture et nécessite une documentation rigoureuse (si le trigger échoue, l'opération est bloquée).
 - **Priorité stratégique OLAP :** redimensionner les ressources serveur (CPU/RAM), privilégier les batchs incrémentaux, mettre en place un monitoring proactif et isoler les flux d'écriture des requêtes Power BI.
 
 ---
 
 ## 10. Plan d'action, coûts et matrice d'évolution stratégique
 
-### Plan d'action sur un Sprint de 2 semaines (Slide 19 & Rapport)
+### Plan d'action sur un Sprint de 2 semaines
 
 | Phase | Période | Actions clés |
 | :--- | :--- | :--- |
@@ -493,7 +496,7 @@ Implémentées dans [07_securisation_schema_et_trigger.sql](./03_scripts_sql/07_
 - **Coût technologique direct :** **0 €** (SQL natif et moteurs Open Source, sans achat de licence).
 - **Investissement en ressources internes :** **~ 7 jours/homme** (Data Engineer) + **~ 2 jours/homme** (Équipe BI).
 
-### Matrice de décision à long terme (Slide 20 & Rapport)
+### Matrice de décision à long terme
 
 | Scénario d'évolution | Description technique | Avantages | Inconvénients / Risques | Coût estimé |
 | :--- | :--- | :--- | :--- | :--- |

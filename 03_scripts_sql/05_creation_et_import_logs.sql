@@ -15,5 +15,5 @@ CREATE TABLE logs (
 -- Import des données du CSV dans la table logs
 COPY logs (id_user, "date", action, table_insert, id_ligne, champs, detail)
 FROM 'C:/temp/p4_output_csv/logs.csv'
-WITH (FORMAT csv, HEADER true, DELIMITER ',');
+WITH (FORMAT csv, HEADER true, DELIMITER ',', ENCODING 'utf8');
 

@@ -32,6 +32,6 @@ SELECT
 FROM ventes v
 INNER JOIN produits p ON v.ean = p.ean
 INNER JOIN employes e ON v.id_employe = e.id_employe
-GROUP BY e.employe
+GROUP BY e.id_employe, e.employe
 ORDER BY chiffre_affaires_encaisse DESC;
 
