@@ -1,0 +1,36 @@
+# Dossiers locaux exclus du dépôt Git
+04_architecture_et_documentation/
+05_livrables/
+
+# Fichiers CSV générés par les scripts ETL
+output_csv/
+*.csv
+
+# Environnements Python & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Fichiers temporaires et verrous Office
+*.tmp
+~$*
+*.bak
+
+# Système & éditeurs
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+# Exclusions système et caches automatiques GodiForge
+AppData/
+*.pyc
+Desktop/
+Temp/
+Logs/
+node_modules/
+dist/
+build/
